@@ -77,3 +77,41 @@ test('an error after the secure channel is established is a peer close, never a 
   socket.emit('error', Object.assign(new Error('late'), { code: 'CERT_HAS_EXPIRED' }));
   assert.deepEqual(events, ['secure', 'failed:peer-closed', 'failed:peer-closed']);
 });
+
+test('every certificate-verification code maps to tls-verify, including ones added in newer OpenSSL', async () => {
+  const { isVerificationError } = await import('../src/lan-tls.js');
+  const codes = [
+    'CERT_CHAIN_TOO_LONG', 'CERT_REJECTED', 'CERT_REVOKED', 'CERT_SIGNATURE_FAILURE', 'CERT_UNTRUSTED', 'ERR_TLS_CERT_ALTNAME_FORMAT',
+    'INVALID_CA', 'INVALID_PURPOSE', 'PATH_LENGTH_EXCEEDED', 'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY', 'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+    'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_SOMETHING_NEW', 'ERR_TLS_CERT_FUTURE',
+  ];
+  for (const code of codes) {
+    assert.equal(isVerificationError(code), true, code);
+    const { socket, events } = rig();
+    socket.emit('error', Object.assign(new Error('detail'), { code }));
+    assert.deepEqual(events, ['failed:tls-verify'], code);
+  }
+  for (const code of [undefined, 'ECONNRESET', 'EPROTO', 'ERR_SSL_WRONG_VERSION_NUMBER']) {
+    assert.equal(isVerificationError(code), false, String(code));
+  }
+});
+
+test('the raw TLS pipe used by the print link has the same fixed verification', async () => {
+  const { openTlsPipe } = await import('../src/lan-tls.js');
+  const socket = new FakeSocket();
+  const calls: unknown[] = [];
+  const events: string[] = [];
+  const pipe = openTlsPipe(
+    { host: HOST, port: 8883, serverName: SERIAL, caPem: CA_PEM },
+    { secure: () => { events.push('secure'); }, data: () => { events.push('data'); }, closed: () => { events.push('closed'); }, failed: (kind) => { events.push(kind); } },
+    ((options: unknown) => { calls.push(options); return socket; }) as unknown as typeof tls.connect,
+  );
+  assert.deepEqual(calls, [{ host: HOST, port: 8883, servername: SERIAL, ca: [CA_PEM], rejectUnauthorized: true, minVersion: 'TLSv1.2' }]);
+  socket.emit('secureConnect');
+  socket.emit('data', Buffer.from([1]));
+  pipe.write(Buffer.from([2]));
+  pipe.destroy();
+  assert.deepEqual(events, ['secure', 'data']);
+  assert.equal(socket.written.length, 1);
+  assert.equal(socket.destroyed, 1);
+});

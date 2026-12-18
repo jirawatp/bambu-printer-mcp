@@ -2,7 +2,7 @@
   "name": "bambu-printer-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "Mock-by-default Bambu Lab multi-model MCP prototype with conservative capability discovery and an operator-only, opt-in X2D read-only LAN observation",
+  "description": "Mock-by-default Bambu Lab multi-model MCP prototype with an owner opt-in real-printer mode (status, notifications, code-confirmed printing) and an admission-blocked X2D read-only LAN observation",
   "type": "module",
   "license": "UNLICENSED",
   "engines": {
@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/src/cli.js",
+    "start:printers": "node dist/src/cli.js --printers --http",
     "demo": "node dist/examples/demo.js",
     "test": "npm run test:coverage",
     "check": "npm run typecheck && npm test",
@@ -23,6 +24,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",
+    "basic-ftp": "6.2.6",
     "zod": "4.6.7"
   },
   "devDependencies": {

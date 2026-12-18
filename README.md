@@ -2,7 +2,12 @@
 
 A **mock-by-default TypeScript MCP server prototype** for a shared Bambu Lab printer interface. It prioritizes status, print progress, temperatures and remaining time, with separate family/firmware adapter profiles for **A1, P1, X1, H2 and X2D**.
 
-**By default all telemetry, jobs and camera responses are synthetic.** The only non-mock code is an **X2D LAN read-only telemetry observation** (below): subscribe-only, one exact device, fixed port, verified TLS, bounded, no controls and no camera. **It is implemented and tested offline but admission-blocked: no live session can currently be created**, because the MQTT report topic, protocol version, subscription QoS and X2D firmware/schema are not vendor-verified. Nothing discovers devices, configures a printer, pauses, cancels or prints. Mock tests establish software behavior, not hardware compatibility. This is an independent personal project, unaffiliated with Bambu Lab.
+**By default all telemetry, jobs and camera responses are synthetic.** Two non-mock paths exist, both off unless the operator starts them:
+
+- **Real printers (owner opt-in, `--printers`)**: status, notifications, read-only camera viewing and print control (print, pause, resume, stop) for the owner's own printers on the LAN, with every print and resume gated by a one-time code pushed to the owner's phone. Authorized by the project owner on 2026-12-18, **implemented and tested offline only**: it has not yet run against a printer. See [real printers](docs/real-printers.md).
+- **X2D LAN read-only telemetry observation**: subscribe-only, one exact device, no controls and no camera. **Implemented but admission-blocked: no live session can currently be created**, because the MQTT report topic, protocol version, subscription QoS and X2D firmware/schema are not vendor-verified.
+
+Nothing discovers devices, logs into a cloud account or changes printer or camera settings; only the `--printers` mode reads a camera, and only for printers the owner configured with one. Mock tests establish software behavior, not hardware compatibility. This is an independent personal project, unaffiliated with Bambu Lab.
 
 ## Run
 
@@ -73,6 +78,19 @@ Off by default and **currently refused at the session boundary**: `node dist/src
 
 The operator procedure in [hardware validation](docs/hardware-validation.md) is therefore a prepared, unattempted gate, not a runnable step. The path cannot run in the documented network-disabled Docker container. Observation output would not establish firmware or schema compatibility.
 
+## Real printers (owner opt-in)
+
+`node dist/src/cli.js --printers` serves the printers listed in a private config file named by `BAMBU_MCP_CONFIG` (`chmod 600`; access codes and tokens may come from environment variables). `--http` serves the same tools over Streamable HTTP on `127.0.0.1` with a shared token, for a phone agent reached through a TLS tunnel. In this mode only these tools exist: `list_printers`, `get_printer_status`, `submit_model`, `list_models`, `prepare_print`, `prepare_resume`, `confirm_print_action`, `pause_print`, `stop_print`, `get_print_events`, `get_camera_snapshot`.
+
+- One long-lived MQTT 3.1.1 connection per printer on TLS port 8883, verified against the Bambu Studio printer CA with the serial as host name; full and partial reports are merged; keep-alive, periodic full refresh and bounded reconnect with backoff; authentication and certificate failures stop without retrying.
+- Requests are limited to a fixed set (`pushall`, `pause`, `resume`, `stop`, `project_file`), published only to that printer's own request topic and matched to the printer's acknowledgement.
+- A print binds printer, model, plate and options into a plan that expires after 5 minutes. By default a 6-digit code is pushed to the owner (ntfy or webhook) and must be given back; five wrong codes cancel the plan and ten in an hour lock printing for an hour. One print is sent to a printer at a time, and the printer is checked again after the upload, right before the print command. The file is uploaded over FTPS (port 990, same TLS verification) and started.
+- Models arrive as OpenSCAD source, STL/3MF (sliced with the configured slicer) or a sliced `.gcode.3mf`, which is checked for plates and, if configured, for the printer it was sliced for.
+- Notifications: started, finished, failed, paused, new printer error or HMS code, lost contact during a print; a stop the owner asked for is reported as "stopped", not as a failure.
+- Camera (read-only, per printer opt-in): `get_camera_snapshot` gives the agent a current JPEG, and with `--http` a token-protected page at `/camera/<token>/<printer id>` shows it live. A1/P1 series use the port-6000 JPEG stream; X1/H2/X2D (and, unverified, P2S/P3C/H3C) use RTSPS on port 322, with TLS done and verified by this server and decoding by the owner's ffmpeg.
+
+Setup, Developer Mode trade-offs, tunnel and a first-run checklist are in [docs/real-printers.md](docs/real-printers.md). Model support including P3C and H3C is assumed from community protocol documentation and has not been observed on hardware.
+
 ## Quality gate and coverage
 
 `npm run check` (the command CI and the Docker build run) type-checks, builds and runs all tests under [c8](https://github.com/bcoe/c8) 12.0.0, configured in `.c8rc.json`:
@@ -83,9 +101,11 @@ The operator procedure in [hardware validation](docs/hardware-validation.md) is 
 - CI also proves the gate can fail: it reuses the coverage data from the passing run with `npx --no c8 report --lines 101 --reporter=text-summary` (no second suite run) and requires a non-zero exit with the threshold error.
 - Reading the numbers: c8 derives statement and line figures from the same V8 block ranges (line counts include non-executable physical lines inside them), so those two coincide and are not independent evidence; branches and functions are the independent measures.
 
-Current measured results, 2026-10-22 (operator-run on a hash-checked 55-file tree, canonical `npm run check`): **228/228 tests passed** and the coverage gate passed with all 15 production `src/` files in the inventory. Global statements 100% (2396/2396), branches 99.42% (869/874), functions 99.27% (137/138) and lines 100% (2396/2396). Every file is at or above 90% on all four metrics, and `safe-file.ts` is 100% on all four. There are no exclusions, and each 90% floor is a global threshold, not a per-file one. The SDK mock demo and the negative gate check (the threshold check that must fail) also passed; the suite was not repeated for them. Offline results like these show that software paths run; they do not establish printer or firmware compatibility, and no real Node TLS/MQTT telemetry from an X2D has been observed. The contract gate stays closed with no override.
+Current measured results, 2026-12-18 (agent-run in a cloud container, Node 22, canonical `npm run check`, all tests offline against in-memory fakes): **338/338 tests passed** and the coverage gate passed with all 30 production `src/` files in the inventory. Global statements 100%, branches 97.35%, functions 96.42% and lines 100%. The functions left uncovered are the real network and process seams (the default `fetch` for notifications, the real FTPS client, the real HTTP listener, the real camera proxy listener and the ffmpeg spawner), which tests must not call. The ffmpeg arguments and frame splitter were also run once against a local `lavfi` test pattern (no network, no printer). Offline results show that software paths run; they do not establish printer or firmware compatibility.
 
-Dependency audit status: a fresh production `npm audit` request made for this tree timed out after 180 s (exit code 124, no output). That is neither a pass nor a denial; **no current audit result exists**, and the fresh advisory check is unavailable until remote CI runs. The earlier 210-test snapshot (below) recorded 0 production vulnerabilities on an unchanged lockfile and dependency set; treat that as historical only.
+Previous results, 2026-10-22 (operator-run on a hash-checked 55-file tree before the real-printer mode): 228/228 tests, statements 100% (2396/2396), branches 99.42% (869/874), functions 99.27% (137/138), lines 100% across 15 files. The contract gate for the X2D observation stays closed with no override.
+
+Dependency audit status, 2026-12-18: `npm audit --omit=dev --audit-level=high` on this tree (adding `basic-ftp` 6.2.6 for the FTPS upload) reported **0 vulnerabilities**. The full audit still reports advisories in development-only dependencies (c8's dependency chain), which are not shipped in the runtime image.
 
 Historical baseline, 2026-10-22 (Node 22.19.0, npm 10.9.3), on the tree before the stdin-EOF, linear decoder buffering, dual-clock, nozzle-shape and offline-spawn follow-up changes: 210/210 tests; statements 100% (2262/2262), branches 99.05% (837/845), functions 99.24% (132/133), lines 100% (2262/2262) across 15 files, with `safe-file.ts` at 89.47% branches. That run also covered a clean locked install, the mock SDK smoke and a production audit with 0 vulnerabilities; the Docker socket was absent, so no container validation was performed. It does not describe the current tree. An earlier measurement (2026-10-21, 79 tests, six modules, 100%) is superseded.
 
@@ -96,6 +116,11 @@ MCP stdio tools → policy + action plans → shared printer service
                                       → exact family/firmware adapters
                                       → in-memory mock transports (default)
                                       → optional operator-only X2D LAN subscribe-only session
+
+MCP stdio or HTTP (--printers) → print coordinator (plans + owner code) → printer links (MQTT/TLS)
+                               → model store (OpenSCAD/slicer) → FTPS upload
+                               → print watcher → ntfy / webhook notifications
+                               → camera hubs (JPEG/TLS or RTSPS via loopback proxy + ffmpeg)
 ```
 
 The official X2D manual documents LAN-only Developer Mode, but its scope is firmware 01.01.00.00 and current release notes may differ. Product existence, camera hardware and Developer Mode documentation do not establish this server's hardware compatibility. There is no universal firmware or Developer Mode assumption.
@@ -106,6 +131,7 @@ The official X2D manual documents LAN-only Developer Mode, but its scope is firm
 - [Security model](SECURITY.md)
 - [Docker build, runtime and resource limits](docs/docker.md)
 - [Real hardware validation plan](docs/hardware-validation.md)
+- [Real printers: setup and first run](docs/real-printers.md)
 
 Tests include adapter/telemetry validation, default-deny controls, stale/expired/replayed plans and an official MCP client/server integration over subprocess stdio. CI runs the mock checks on Node 22 and 24. Dependencies are locked, install scripts are disabled, and the package is marked private to prevent npm publication.
 

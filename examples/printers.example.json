@@ -1,0 +1,37 @@
+{
+  "printers": [
+    {
+      "id": "p3c",
+      "model": "P3C",
+      "host": "192.168.1.50",
+      "serial": "REPLACEWITHSERIAL",
+      "accessCodeEnv": "P3C_ACCESS_CODE",
+      "printDefaults": { "useAms": true, "amsMapping": [0], "bedLeveling": true },
+      "camera": { "source": "auto", "fps": 2, "width": 1280 }
+    }
+  ],
+  "confirmation": "notification-code",
+  "notify": {
+    "ntfy": { "topic": "replace-with-a-long-random-topic" },
+    "language": "th"
+  },
+  "slicer": {
+    "command": "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio",
+    "args": [
+      "--orient", "1",
+      "--arrange", "1",
+      "--load-settings", "/Users/YOU/bambu-profiles/machine.json;/Users/YOU/bambu-profiles/process.json",
+      "--load-filaments", "/Users/YOU/bambu-profiles/filament.json",
+      "--slice", "0",
+      "--export-3mf", "{output}",
+      "{input}"
+    ],
+    "timeoutSeconds": 900
+  },
+  "openscad": {
+    "command": "/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD",
+    "timeoutSeconds": 300
+  },
+  "ffmpeg": { "command": "/opt/homebrew/bin/ffmpeg" },
+  "http": { "port": 8787, "tokenEnv": "BAMBU_MCP_HTTP_TOKEN" }
+}
